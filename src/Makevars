@@ -1,0 +1,6 @@
+# Copyright (C) 2026 Shreyas Swaminathan
+# SPDX-License-Identifier: GPL-3.0-only
+
+CXX_STD = CXX17
+PKG_CPPFLAGS = -pthread
+PKG_LIBS = -pthread

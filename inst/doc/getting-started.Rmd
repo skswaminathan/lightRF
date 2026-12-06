@@ -1,0 +1,463 @@
+---
+title: "Getting started with lightRF"
+author: "Shreyas Swaminathan"
+output:
+  markdown::html_format:
+    options:
+      toc: true
+      js_highlight: false
+      js_math: false
+      embed_resources: true
+vignette: >
+  %\VignetteIndexEntry{Getting started with lightRF}
+  %\VignetteEngine{knitr::knitr}
+  %\VignetteEncoding{UTF-8}
+---
+
+<style>
+body {
+  max-width: 840px;
+  margin: 42px auto;
+  padding: 0 24px 48px;
+  color: #24313c;
+  background: #ffffff;
+  font-family: "Open Sans", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+}
+h1, h2, h3 { color: #123e59; line-height: 1.25; }
+h1 { font-size: 2.2em; letter-spacing: -0.02em; }
+h2 { margin-top: 2em; border-bottom: 1px solid #dce6ed; padding-bottom: 0.35em; }
+h3 { margin-top: 1.5em; }
+a { color: #00689d; text-decoration: underline; }
+pre, code { font-family: Consolas, Monaco, 'Courier New', monospace; }
+pre {
+  padding: 14px 18px;
+  border: 1px solid #dce6ed;
+  border-radius: 6px;
+  background: #f5f8fa;
+  overflow-x: auto;
+  line-height: 1.5;
+}
+code { font-size: 0.88em; }
+table { width: 100%; border-collapse: collapse; font-size: 0.94em; }
+th, td { padding: 10px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid #dce6ed; }
+th { background: #edf3f7; color: #123e59; }
+img { max-width: 100%; height: auto; }
+.caption { color: #526371; font-size: 0.92em; }
+@media (max-width: 600px) {
+  body { margin-top: 24px; padding-left: 16px; padding-right: 16px; }
+  h1 { font-size: 1.8em; }
+  table { display: block; overflow-x: auto; }
+}
+</style>
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  error = FALSE,
+  fig.width = 6.5,
+  fig.height = 4,
+  fig.align = "center",
+  dpi = 120
+)
+library(lightRF)
+```
+
+Random forests usually select a split using the classification and
+regression tree (CART) criterion. At each internal node, an exhaustive
+search compares every admissible split point for each candidate predictor.
+For a continuous predictor with many distinct values, the number of split
+points can be large. `lightRF` estimates the gradient of the population
+residual sum of squares (RSS) on the split-index scale. This estimate guides
+the search from one candidate split to the next. Among the splits visited,
+the algorithm selects the one with the largest reduction in empirical RSS.
+For binary responses coded as 0 and 1, this criterion ranks splits in the
+same order as Gini impurity reduction.
+
+We first fit a regression forest to `mtcars` and use out-of-bag predictions
+to examine its prediction error. We then fit a classification forest to two
+species in `iris`. Both datasets are included with R.
+
+## Regression
+
+In `mtcars`, we take fuel economy in miles per US gallon (`mpg`) as the
+response. The four predictors are weight (`wt`), horsepower (`hp`),
+displacement (`disp`), and quarter-mile time (`qsec`).
+
+Supply the predictors and response separately as `x` and `y`. Here `x` is a
+data frame and `y` is a numeric vector, which selects regression. The
+predictors can also be a dense matrix or, for one predictor, a vector.
+Predictor values must be numeric or logical, finite, and complete.
+
+```{r regression-fit}
+x <- mtcars[c("wt", "hp", "disp", "qsec")]
+y <- mtcars$mpg
+
+fit <- lightRF(
+  x, y,
+  num.trees = 150,
+  mtry = 2,
+  seed = 2026,
+  num.threads = 1,
+  importance = "permutation"
+)
+fit
+```
+
+Each of the 150 trees draws a bootstrap sample of the cars. At each node,
+`mtry = 2` draws two of the four predictors as candidates for the split
+search. We set the random seed for reproducibility and use a single thread.
+By default, the forest computes out-of-bag (OOB) error. We also request
+permutation importance so we can examine the contribution of each predictor.
+
+For a regression on weight alone, we can pass a vector to both `lightRF()`
+and `predict()`. The two weights below are in thousands of pounds.
+
+```{r single-predictor}
+fit_one <- lightRF(mtcars$wt, y, num.trees = 100, seed = 2026, num.threads = 1)
+predict(fit_one, c(2.5, 3.5))
+```
+
+## Out-of-bag predictions and error
+
+A car is out of bag for a given tree if its bootstrap sample omits that car.
+The OOB prediction for the car is the mean prediction from those trees.
+Calling `predict(fit)` retrieves these predictions in training order.
+In contrast, `predict(fit, x)` uses all 150 trees for each car, including
+the trees whose bootstrap samples contained it.
+
+```{r oob-summary}
+oob_predictions <- predict(fit)
+data.frame(
+  MSE = fit$oob_mse,
+  RMSE = fit$oob_rmse,
+  R_squared = fit$oob_r_squared,
+  covered_rows = sum(fit$oob_counts > 0),
+  total_rows = length(y)
+)
+```
+
+The OOB mean squared error (MSE) averages the squared differences between
+observed and predicted fuel economy. Its square root (RMSE) measures error
+in the original units. Here the OOB predictions cover `r sum(fit$oob_counts > 0)`
+of the `r length(y)` cars, with an RMSE of `r round(fit$oob_rmse, 2)`
+miles per gallon. The OOB R-squared is one minus the ratio of this MSE
+to the MSE from predicting the mean response over the same observations.
+It can be negative and is undefined when these responses are constant.
+
+In the plot below, a point above the diagonal corresponds to a car for which
+the forest overestimates fuel economy.
+
+```{r oob-plot, fig.cap="Observed and out-of-bag predicted fuel economy for cars in mtcars. The dashed line has intercept zero and slope one."}
+covered <- fit$oob_counts > 0
+limits <- range(y[covered], oob_predictions[covered])
+
+plot(
+  y[covered], oob_predictions[covered],
+  xlim = limits, ylim = limits,
+  xlab = "Observed fuel economy (mpg)",
+  ylab = "OOB predicted fuel economy (mpg)",
+  pch = 19, col = "#0072B2", las = 1, bty = "l"
+)
+abline(a = 0, b = 1, lty = 2, col = "#666666")
+```
+
+`fit$oob_counts` gives the number of trees contributing to each prediction.
+An observation with a count of zero has an `NA` prediction. The error
+summaries use only observations with a positive count. For example, if each
+tree samples every observation without replacement, every count is zero and
+OOB error is `NA`. If OOB error is used to choose fitting parameters,
+evaluate the chosen forest on held-out data for a separate estimate of
+prediction error.
+
+## Variable importance
+
+### Permutation importance
+
+For each tree with OOB observations, `lightRF` permutes the values of one
+predictor among those observations and measures the change in prediction
+error. The importance score is the mean change across trees. In this
+regression, the error is MSE, so the score has units of squared miles per
+gallon.
+
+```{r permutation-importance}
+permutation <- importance(fit)
+data.frame(increase_in_OOB_MSE = sort(permutation, decreasing = TRUE))
+```
+
+```{r importance-plot, fig.cap="Mean change in out-of-bag MSE after permuting each of the four predictors of fuel economy."}
+ordered <- sort(permutation)
+labels <- c(
+  wt = "Weight", hp = "Horsepower",
+  disp = "Displacement", qsec = "Quarter-mile time"
+)
+local({
+  old_par <- par(mar = c(4.5, 9, 1, 1))
+  on.exit(par(old_par))
+  barplot(
+    ordered,
+    names.arg = unname(labels[names(ordered)]),
+    horiz = TRUE, las = 1, border = NA,
+    col = ifelse(ordered >= 0, "#0072B2", "#D55E00"),
+    xlab = "Increase in OOB MSE (mpg squared)"
+  )
+  abline(v = 0, col = "#666666")
+})
+```
+
+For displacement, permuting the observed values changes OOB MSE by
+`r round(permutation[["disp"]], 2)` squared mpg on average. A positive
+score indicates an increase in error. A score can be negative if the
+permutation reduced error in this sample. Weight, displacement, and
+horsepower are correlated in `mtcars`. A tree may split on any one of
+these predictors, so the individual scores also depend on which other
+predictors enter the forest.
+
+### Impurity importance
+
+A second measure uses the split criterion directly. Within each tree,
+`lightRF` sums the reduction in RSS over all splits on a given predictor,
+then averages these totals across trees. To obtain this measure for the
+same forest, we use the same seed and set `importance = "impurity"`.
+
+```{r impurity-importance}
+fit_impurity <- lightRF(
+  x, y,
+  num.trees = 150,
+  mtry = 2,
+  seed = 2026,
+  num.threads = 1,
+  importance = "impurity"
+)
+
+data.frame(
+  feature = names(permutation),
+  permutation_increase_in_MSE = unname(permutation),
+  impurity_reduction_in_RSS = unname(importance(fit_impurity))
+)
+```
+
+The table gives two measures for each predictor. The first is a change in
+OOB MSE. The second is the total reduction in RSS attributed to the
+predictor, averaged across trees. Each column retains its own scale.
+Predictors with many candidate split points can receive higher impurity
+importance because they offer more opportunities for a large split gain.
+To count how often each predictor was selected, use `split_counts(fit)`.
+
+## Prediction for new observations
+
+We now predict fuel economy for two cars. With named columns,
+`predict()` matches the training predictors by name, so their order may
+differ. For an unnamed matrix, supply the columns in training order.
+
+```{r regression-predict}
+new_cars <- data.frame(
+  wt = c(2.5, 3.5),
+  hp = c(110, 180),
+  disp = c(160, 250),
+  qsec = c(18, 17)
+)
+data.frame(new_cars, predicted_mpg = predict(fit, new_cars))
+```
+
+The default prediction for each car is the mean across trees. To examine
+how the trees vary for the same car, set `predict.all = TRUE` and supply
+the new observations explicitly.
+
+```{r individual-tree-predictions}
+tree_predictions <- predict(fit, new_cars, predict.all = TRUE)
+dim(tree_predictions)
+tree_predictions[, 1:5, drop = FALSE]
+```
+
+The result has one row for each car and one column for each tree. Averaging
+a row gives the forest prediction for that car. For large datasets the
+matrix can take appreciably more memory than the vector of means.
+
+To save the fitted forest for use in another R session, use `saveRDS()`.
+After loading `lightRF` in the new session, restore the fit with `readRDS()`
+and use `predict()` as before.
+
+```{r save-model}
+model_file <- tempfile(fileext = ".rds")
+saveRDS(fit, model_file)
+restored <- readRDS(model_file)
+stopifnot(identical(predict(fit, new_cars), predict(restored, new_cars)))
+unlink(model_file)
+```
+
+## Binary classification
+
+For classification, supply the response as a factor. Numeric responses
+select regression, including responses coded as 0 and 1. In `iris`, we
+restrict attention to setosa and versicolor. We use 40 flowers of each
+species to fit the forest and hold out the remaining ten of each species
+for prediction. The call to `droplevels()` removes the unused virginica
+level.
+
+```{r classification-fit}
+flowers <- droplevels(subset(iris, Species != "virginica"))
+flower_x <- flowers[1:4]
+flower_y <- flowers$Species
+
+set.seed(2026)
+train_rows <- c(sample(1:50, 40), sample(51:100, 40))
+test_rows <- setdiff(seq_len(nrow(flowers)), train_rows)
+
+classifier <- lightRF(
+  flower_x[train_rows, ], flower_y[train_rows],
+  num.trees = 100,
+  seed = 2026,
+  num.threads = 1
+)
+classifier
+classifier$oob_confusion
+```
+
+For classification, `classifier$oob_error` is the OOB misclassification
+rate. The rows of `classifier$oob_confusion` give the observed species
+and the columns give the OOB predictions. To evaluate the forest on the
+held-out flowers, we pass their measurements to `predict()`.
+
+```{r classification-predict}
+predicted <- predict(classifier, flower_x[test_rows, ])
+vote_share <- predict(classifier, flower_x[test_rows, ], type = "prob")
+
+head(data.frame(
+  actual = flower_y[test_rows],
+  predicted = predicted,
+  versicolor_vote_share = vote_share[, "versicolor"]
+))
+
+table(actual = flower_y[test_rows], predicted = predicted)
+```
+
+Each tree casts one vote per flower. The `versicolor_vote_share` column
+gives the fraction of trees that voted for versicolor. By default,
+`predict()` returns the class with the most votes, assigning ties to the
+second factor level. Both `type = "response"` and `type = "class"`
+return these class labels. Set `type = "prob"` for a matrix of vote
+shares, with one column per retained level, or `predict.all = TRUE` for
+the class label from each tree. Calling `predict(classifier)` without
+new data returns OOB class labels.
+`predict(classifier, type = "prob")` returns shares among the OOB trees
+for each training flower.
+
+The response may contain one or two observed classes. A training fold with
+only one observed class gives a constant classifier. If a factor has one
+or two declared levels, the fitted model retains their labels and order.
+A retained but absent class receives no votes. For factors with more than
+two declared levels, the model first drops the unused levels. With either
+one or two classes, OOB predictions and vote shares are `NA` when no tree
+can contribute to an observation.
+
+For a classification forest, permutation importance measures the change in
+OOB misclassification rate. Impurity importance measures the reduction in
+Gini impurity weighted by node size, averaged as in the regression example.
+
+## Fitting controls
+
+The fitting arguments below determine how observations and predictors
+are sampled and when a node can split. Here `p` is the number of
+predictors.
+
+| Argument | Default | Interpretation |
+|:--|:--|:--|
+| `num.trees` | `100` | Number of trees in the forest |
+| `sample_size` | Number of training observations | Number of draws for each tree |
+| `replace` | `TRUE` | Sample observations with replacement |
+| `mtry` | `max(1, floor(p / 3))` for regression, `max(1, floor(sqrt(p)))` for classification | Number of candidate predictors at each node |
+| `min_leaf` | `5` for regression, `1` for classification | Minimum number of observations in each child |
+| `max_depth` | Unlimited | Maximum tree depth, counting the root at depth zero |
+| `min_improvement` | `1e-6` | Minimum reduction in RSS to accept a split, using a 0/1 response for classification |
+
+### Split search
+
+For a fixed predictor, order the observations by its value. A split after
+the `k`th observation is admissible if the next observation has a larger
+predictor value and both children satisfy `min_leaf`. To choose the next
+step, the search estimates the gradient using the mean response on each
+side and a local average of the responses near the split.
+
+The `h_base` control sets the base half-width of the local averaging
+window in observation ranks. The effective half-width depends on node
+size. For example, in a node of size 400 the default `h_base = 25` gives
+a half-width of 25, so an interior window averages 51 responses. Near
+either end of the ordered observations, the window is shorter.
+
+The default search uses one random start. To allow up to three starts for
+each candidate predictor, for example, set `gd_args = list(n_starts = 3)`.
+
+The hybrid search uses exhaustive CART search in small nodes and gradient
+search in larger nodes. The paper's experiments used
+`gd_args = list(n_hybrid = 250, n_starts = 5, max_iter = 40)`.
+With this setting, a node with at most 250 sampled observations uses
+exhaustive search over the admissible split indices. Each draw of an
+observation counts toward the node size. The package default,
+`n_hybrid = 0`, uses gradient search at
+all node sizes. See `?lightRF` for step size, iteration limit, and local
+averaging controls.
+
+By default, `lightRF` sorts the observations once by each predictor and
+reuses these orderings as the trees grow. This requires memory for the
+orderings and for each fitting thread. If memory is limited, use
+`gd_args = list(presort = FALSE)` to sort within each node.
+
+### OOB error and importance
+
+Computing OOB error requires predictions after the forest is grown.
+Impurity importance accumulates the gains at accepted splits while growing
+the trees. Permutation importance requires additional OOB predictions for
+each predictor used by a tree. The following calls illustrate how to select
+these calculations.
+
+```{r controls, eval=FALSE}
+# Fit without OOB reporting or importance.
+fit_fast <- lightRF(x, y, oob.error = FALSE, importance = "none")
+
+# Compute OOB error and accumulate the reduction in impurity at each split.
+fit_gains <- lightRF(x, y, oob.error = TRUE, importance = "impurity")
+
+# Compute permutation importance and omit the OOB summaries.
+fit_permuted <- lightRF(x, y, oob.error = FALSE, importance = "permutation")
+```
+
+In the last fit, the package computes the OOB predictions it needs for
+permutation importance but stores only the importance scores from these
+calculations. When comparing fitting times across implementations, match
+the OOB and importance settings as well as the sampling, tree, and thread
+settings.
+
+### Threads and in-bag observations
+
+Use `num.threads` to set the number of threads for fitting or prediction.
+Zero requests all detected logical cores. When `num.threads` is `NULL`,
+the package looks first for the environment variable `R_LIGHTRF_NUM_THREADS`,
+then for the R options `lightRF.num.threads` and `Ncpus`, in that order.
+The default is two threads if none of these is set. For example,
+`options(lightRF.num.threads = 4)` requests four threads within an R
+session when the environment variable is unset.
+
+By default, the forest stores the indices of the observations drawn for
+each tree. If OOB error was disabled at fitting, `predict(fit)` can still
+compute OOB predictions from these indices or from stored in-bag counts.
+The call returns the predictions without adding them to the fitted object.
+To omit both forms of in-bag information, set `store_inbag_indices = FALSE`
+and `store_inbag_counts = FALSE`. The forest still retains the training
+predictors and response and can compute any diagnostics requested during
+fitting.
+
+See `?lightRF` for the fitting arguments and returned object,
+`?predict.lightRF` for prediction, and `?importance` for the two importance
+measures. The help topic `help("lightRF-oob", package = "lightRF")`
+describes the OOB summaries.
+
+## License
+
+Copyright (C) 2026 Shreyas Swaminathan. The GNU General Public License,
+version 3 only (GPL-3.0-only), applies to this package, including the
+vignette and its examples. Redistribution and modification are permitted
+under its terms. The package is provided without warranty. To read the full
+license, run `RShowDoc("GPL-3")` in R or consult the [license text](https://www.r-project.org/Licenses/GPL-3).

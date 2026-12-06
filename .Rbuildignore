@@ -1,0 +1,4 @@
+^.*\.Rcheck$
+^lightRF_.*\.tar\.gz$
+^\.gitignore$
+^LICENSE\.md$

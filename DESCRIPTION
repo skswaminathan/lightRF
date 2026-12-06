@@ -1,0 +1,24 @@
+Package: lightRF
+Type: Package
+Title: Accelerating CART Split Search in Random Forests
+Version: 1.0
+Authors@R: person("Shreyas", "Swaminathan", email = "sks282@cornell.edu",
+    role = c("aut", "cre", "cph"))
+Description: Fits random forests for regression and binary classification.
+    By default, the search over ordered split indices uses an estimate of
+    the gradient of the population residual sum of squares. Among the
+    splits examined, the algorithm selects the one with the largest
+    reduction in empirical residual sum of squares. The package provides
+    out-of-bag predictions and error estimates, permutation and impurity
+    importance, and parallel fitting and prediction in C++.
+License: GPL-3
+Copyright: 2026 Shreyas Swaminathan
+Encoding: UTF-8
+Depends: R (>= 4.1.0)
+Imports: Rcpp, parallel, stats
+LinkingTo: Rcpp
+Suggests: testthat (>= 3.0.0), knitr, markdown
+VignetteBuilder: knitr
+SystemRequirements: C++17
+NeedsCompilation: yes
+Config/testthat/edition: 3
