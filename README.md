@@ -144,20 +144,20 @@ After changing a C++ interface exported through Rcpp, run
 
 Maintainer: Shreyas Swaminathan <sks282@cornell.edu>
 
-Please cite our paper if you use `lightRF` in your research.
+Please cite our [paper](https://arxiv.org/abs/2612.10101) if you use `lightRF`
+in your research.
 
-<!--
 ```bibtex
-@misc{lightRF,
-  title = {{lightRF}: Accelerating {CART} Split Search in Random Forests},
-  author = {TODO: authors in publication order},
-  year = {TODO},
-  eprint = {TODO: arXiv identifier},
+@misc{swaminathan2026lightrf,
+  title = {{lightRF}: Accelerating Random Forests with Continuous Optimization},
+  author = {Shreyas Swaminathan and Sumanta Basu},
+  year = {2026},
+  eprint = {2612.10101},
   archivePrefix = {arXiv},
-  url = {TODO: arXiv URL}
+  primaryClass = {stat.ML},
+  url = {https://arxiv.org/abs/2612.10101}
 }
 ```
--->
 
 ## License
 
